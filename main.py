@@ -1,11 +1,18 @@
-from fastapi import FastAPI, UploadFile, File
+from fastapi import FastAPI, UploadFile, File, Header, HTTPException
 from PIL import Image
 import io
+import os
 
 from transformers import BlipProcessor, BlipForConditionalGeneration
 from sentence_transformers import SentenceTransformer
 
 app = FastAPI()
+
+# ---- Shared secret ----
+EMBEDDING_SECRET = os.getenv("EMBEDDING_SECRET")
+
+if not EMBEDDING_SECRET:
+    raise RuntimeError("EMBEDDING_SECRET is not set")
 
 # ---- Load models once ----
 caption_processor = BlipProcessor.from_pretrained(
@@ -16,17 +23,24 @@ caption_model = BlipForConditionalGeneration.from_pretrained(
     "Salesforce/blip-image-captioning-base"
 )
 
-embedding_model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+embedding_model = SentenceTransformer(
+    "sentence-transformers/all-MiniLM-L6-v2"
+)
 
 @app.get("/")
 async def greet():
-    return {"Message": "Hello World"}
+    return {"message": "Hello World"}
 
 @app.post("/embed")
 async def embed(
     image: UploadFile = File(None),
-    text: str = ""
+    text: str = "",
+    x_embedding_secret: str | None = Header(default=None),
 ):
+    # ---- AUTH CHECK ----
+    if x_embedding_secret != EMBEDDING_SECRET:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
     caption = ""
 
     # ---- Image → Caption ----
@@ -44,7 +58,7 @@ async def embed(
         combined_text = f"{combined_text}\n\nImage description: {caption}".strip()
 
     if not combined_text:
-        return {"error": "No text or image provided"}
+        raise HTTPException(status_code=400, detail="No text or image provided")
 
     # ---- Text → Embedding ----
     embedding = embedding_model.encode(combined_text).tolist()
@@ -52,5 +66,5 @@ async def embed(
     return {
         "caption": caption,
         "embedding": embedding,
-        "dim": len(embedding)
+        "dim": len(embedding),
     }
